@@ -1,0 +1,42 @@
+name: 'heritage_lakehouse'
+version: '1.0.0'
+config-version: 2
+
+profile: 'heritage_lakehouse'
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+snapshot-paths: ["snapshots"]
+
+target-path: "target"
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+seeds:
+  heritage_lakehouse:
+    +quote_columns: false
+    fact_weather_history:
+      +column_types:
+        weather_hour: varchar
+    seasonal_patterns:
+      +column_types:
+        site_id: varchar
+        month_number: integer
+        month_name: varchar
+        expected_visitors: integer
+        peak_season_flag: boolean
+        avg_revenue_egp: double
+
+
+models:
+  heritage_lakehouse:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table
+      +on_schema_change: append_new_columns
+      +strategy: insert_overwrite
+

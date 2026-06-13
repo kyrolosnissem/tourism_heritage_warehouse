@@ -1,0 +1,17 @@
+{
+  "name": "heritage-postgres-connector",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "database.hostname": "source-postgres",
+    "database.port": "5432",
+    "database.user": "heritage",
+    "database.password": "heritage",
+    "database.dbname": "heritage_source",
+    "database.server.name": "heritage",
+    "plugin.name": "pgoutput",
+    "table.include.list": "public.bookings,public.events,public.reviews,public.visitor_logs",
+    "topic.prefix": "heritage",
+    "slot.name": "heritage_slot",
+    "publication.name": "heritage_pub"
+  }
+}

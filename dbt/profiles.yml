@@ -1,0 +1,17 @@
+# Heritage Lakehouse dbt profile configuration
+heritage_lakehouse:
+  target: dev
+  outputs:
+    dev:
+      type: trino
+      host: localhost
+      port: 8080
+      user: dbt_user
+      catalog: delta
+      schema: core
+      threads: 1
+      http_scheme: http
+      session_properties:
+        query_max_execution_time: '60m'
+      # Increase client-side timeout for large seeds
+      connect_timeout: 1200

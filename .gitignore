@@ -1,0 +1,63 @@
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.env
+.venv
+env/
+venv/
+ENV/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Project specific
+.aider*
+.qwen/
+.tmp.driveupload/
+
+# Logs and temporary files
+*.log
+*.err
+logs/
+tmp/
+temp/
+output.txt
+
+# Data files that should be generated
+*.csv
+*.parquet
+delta/
+
+# JAR files (handled by Docker)
+spark-jars/
+
+# System files
+*Zone.Identifier

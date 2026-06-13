@@ -1,0 +1,207 @@
+version: '3.8'
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.4.0
+    container_name: zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "21810:2181"
+    networks:
+      - heritage-network
+
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: kafka
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: 'zookeeper:2181'
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: true
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    networks:
+      - heritage-network
+
+  minio:
+    image: minio/minio:latest
+    container_name: minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    volumes:
+      - minio_data:/data
+    networks:
+      - heritage-network
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: minio-init
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 minioadmin minioadmin; do sleep 2; done;
+      mc mb --ignore-existing local/core local/quarantine local/checkpoints;
+      echo 'MinIO buckets ready: core, quarantine, checkpoints';
+      exit 0;
+      "
+    networks:
+      - heritage-network
+
+  trino:
+    image: trinodb/trino:434
+    container_name: trino
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./trino/catalog:/etc/trino/catalog
+    environment:
+      TRINO_JVM_ARGS: "-Xmx2g -XX:+UseG1GC"
+    networks:
+      - heritage-network
+    depends_on:
+      - minio
+
+  postgres:
+    image: postgres:15
+    container_name: postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    networks:
+      - heritage-network
+
+  airflow:
+    image: apache/airflow:2.9.1
+    container_name: airflow
+    restart: unless-stopped
+    depends_on:
+      - postgres
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./airflow/logs:/opt/airflow/logs
+      - ./airflow/plugins:/opt/airflow/plugins
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
+      - AIRFLOW__CORE__FERNET_KEY=fernando123fernando123fernando123fernando123fernando123fernando123fernando123fernando123fernando123fernando123=
+      - AIRFLOW__CORE__DAGS_FOLDER=/opt/airflow/dags
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - AIRFLOW__API__AUTH_BACKENDS=airflow.api.auth.backend.basic_auth
+      - AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL=30
+    networks:
+      - heritage-network
+    command: >
+      bash -c "pip install --no-cache-dir apache-airflow-providers-trino==5.8.1 -q &&
+      sleep 15 &&
+      airflow db migrate &&
+      airflow users create --username admin --password admin --email admin@example.com --role Admin --firstname admin --lastname user || true &&
+      (airflow webserver & airflow scheduler)"
+
+  spark:
+    image: apache/spark:3.5.4
+    container_name: spark
+    restart: unless-stopped
+    user: "0"
+    depends_on:
+      - minio
+    ports:
+      - "8082:8080"
+      - "7077:7077"
+    volumes:
+      - ./spark:/opt/spark-apps
+      - ./spark-jars:/opt/spark-jars
+      - spark_ivy_cache:/home/spark/.ivy2
+    environment:
+      - SPARK_NO_DAEMONIZE=true
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+    networks:
+      - heritage-network
+
+  spark-worker:
+    image: apache/spark:3.5.4
+    container_name: spark-worker
+    restart: unless-stopped
+    depends_on:
+      - spark
+    volumes:
+      - ./spark:/opt/spark-apps
+    environment:
+      - SPARK_NO_DAEMONIZE=true
+      - SPARK_WORKER_CORES=4
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark:7077
+    networks:
+      - heritage-network
+
+
+  source-postgres:
+    image: postgres:15
+    container_name: source-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: heritage
+      POSTGRES_PASSWORD: heritage
+      POSTGRES_DB: heritage_source
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - source_postgres_data:/var/lib/postgresql/data
+    command: postgres -c wal_level=logical
+    networks:
+      - heritage-network
+
+  debezium:
+    image: debezium/connect:2.4
+    container_name: debezium
+    restart: unless-stopped
+    depends_on:
+      - kafka
+      - source-postgres
+    ports:
+      - "8083:8083"
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: debezium-group
+      CONFIG_STORAGE_TOPIC: debezium_configs
+      OFFSET_STORAGE_TOPIC: debezium_offsets
+      STATUS_STORAGE_TOPIC: debezium_status
+    networks:
+      - heritage-network
+
+networks:
+  heritage-network:
+    driver: bridge
+
+volumes:
+  minio_data:
+  postgres_data:
+  source_postgres_data:
+  spark_ivy_cache:

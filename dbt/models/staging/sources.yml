@@ -1,0 +1,20 @@
+version: 2
+
+sources:
+  - name: raw
+    database: delta
+    schema: core
+    tables:
+      - name: site
+      - name: hotel
+      - name: fact_weather_history
+
+  - name: delta
+    database: delta
+    schema: core
+    tables:
+      - name: fact_gate_scans
+      - name: fact_visitor_checkins
+      - name: fact_bookings
+      - name: fact_reviews
+      - name: dim_events
