@@ -24,7 +24,6 @@ TOPICS = [
     "heritage.public.bookings",
     "heritage.public.events",
     "heritage.public.reviews",
-    "heritage.public.visitor_logs",
 ]
 
 bookings_after = StructType([
@@ -56,20 +55,10 @@ reviews_after = StructType([
     StructField("platform", StringType(), True),
 ])
 
-visitor_logs_after = StructType([
-    StructField("log_id", LongType(), True),
-    StructField("site_id", StringType(), True),
-    StructField("visitor_id", StringType(), True),
-    StructField("visit_date", LongType(), True),
-    StructField("nationality", StringType(), True),
-    StructField("group_size", IntegerType(), True),
-])
-
 TIMESTAMP_COLUMNS = {
     "heritage.public.bookings": ["booking_date"],
     "heritage.public.events": ["event_date"],
     "heritage.public.reviews": ["review_date"],
-    "heritage.public.visitor_logs": ["visit_date"],
 }
 
 
@@ -81,6 +70,7 @@ def micros_to_timestamp(df, column_name: str):
             from_unixtime(col(column_name) / 1_000_000).cast("timestamp"),
         ),
     )
+
 
 STREAMS = [
     {
@@ -100,12 +90,6 @@ STREAMS = [
         "after_schema": reviews_after,
         "path": "s3a://core/fact_reviews",
         "checkpoint": "s3a://checkpoints/fact_reviews",
-    },
-    {
-        "topic": "heritage.public.visitor_logs",
-        "after_schema": visitor_logs_after,
-        "path": "s3a://core/fact_visitor_logs",
-        "checkpoint": "s3a://checkpoints/fact_visitor_logs",
     },
 ]
 
@@ -139,15 +123,14 @@ for stream in STREAMS:
         ).alias("envelope")
     ).select("envelope.payload.after.*")
 
-    # Validate that all required fields are non-null
-required_fields = list(stream["after_schema"].fieldNames())
-if required_fields:
-    condition = col(required_fields[0]).isNotNull()
-    for field in required_fields[1:]:
-        condition = condition & col(field).isNotNull()
-    output_df = parsed.filter(condition)
-else:
-    output_df = parsed
+    required_fields = list(stream["after_schema"].fieldNames())
+    if required_fields:
+        condition = col(required_fields[0]).isNotNull()
+        for field in required_fields[1:]:
+            condition = condition & col(field).isNotNull()
+        output_df = parsed.filter(condition)
+    else:
+        output_df = parsed
 
     for ts_col in TIMESTAMP_COLUMNS[stream["topic"]]:
         output_df = micros_to_timestamp(output_df, ts_col)

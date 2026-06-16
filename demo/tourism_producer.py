@@ -4,20 +4,18 @@ import time
 import random
 from datetime import datetime
 from kafka import KafkaProducer
-from faker import Faker
-
-fake = Faker()
+from constants import NATIONALITIES
 KAFKA_BROKER = 'localhost:29092'
 TOPIC = 'tourism.visitor_checkins'
 
 def produce_checkins(producer: KafkaProducer) -> None:
     site_id = f"SITE_{random.randint(1, 68):03d}"
     checkin = {
-        'checkin_id': fake.uuid4(),
+        'checkin_id': f"CHK-{random.randint(10000000, 99999999)}",
         'site_id': site_id,
-        'visitor_id': fake.uuid4(),
+        'visitor_id': f"VIS-{random.randint(10000000, 99999999)}",
         'checkin_timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
-        'nationality': fake.country(),
+        'nationality': random.choice(NATIONALITIES),
         'group_size': random.randint(1, 10),
         'entry_type': random.choice(['ticket', 'pass', 'group'])
     }

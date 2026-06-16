@@ -52,6 +52,8 @@ docker exec kafka kafka-topics --bootstrap-server kafka:9092 `
     --create --topic tourism.visitor_checkins --partitions 1 --replication-factor 1 --if-not-exists 2>&1
 
 Write-Host "`n=== Bootstrap complete ===" -ForegroundColor Cyan
-Write-Host "Next: .\scripts\kill_stale_spark.ps1"
-Write-Host "Then:  .\scripts\run_spark_jobs.ps1"
-Write-Host "See:   docs\RUNBOOK.md"
+Write-Host "Next (automated): .\scripts\start_pipeline.ps1"
+Write-Host "Or manual: .\scripts\kill_stale_spark.ps1 -NonInteractive"
+Write-Host "Then:    python scripts\register_trino_tables.py"
+Write-Host "Then:    .\scripts\run_spark_jobs.ps1"
+Write-Host "See:     docs\RUNBOOK.md"

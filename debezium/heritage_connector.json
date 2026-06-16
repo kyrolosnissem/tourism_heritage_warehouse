@@ -9,7 +9,7 @@
     "database.dbname": "heritage_source",
     "database.server.name": "heritage",
     "plugin.name": "pgoutput",
-    "table.include.list": "public.bookings,public.events,public.reviews,public.visitor_logs",
+    "table.include.list": "public.bookings,public.events,public.reviews",
     "topic.prefix": "heritage",
     "slot.name": "heritage_slot",
     "publication.name": "heritage_pub"

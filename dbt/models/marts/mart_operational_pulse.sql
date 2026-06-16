@@ -1,5 +1,5 @@
 -- Mart model: operational pulse dashboard view
--- Grain: one row per (site_id, event_hour)
+-- Grain: one row per (site_id, event_hour) for hours with gate scan activity
 
 {{ config(materialized='view') }}
 
@@ -77,9 +77,9 @@ daily_checkins_enriched AS (
 booking_summary AS (
     SELECT
         site_id,
-        COUNT(*) AS total_bookings,
-        SUM(total_amount_egp) AS total_booking_revenue_egp,
-        AVG(CAST(num_visitors AS DOUBLE)) AS avg_group_size
+        COUNT(*) AS total_bookings_all_time,
+        SUM(total_amount_egp) AS total_booking_revenue_egp_all_time,
+        AVG(CAST(num_visitors AS DOUBLE)) AS avg_group_size_all_time
     FROM {{ ref('stg_bookings') }}
     GROUP BY site_id
 ),
@@ -87,13 +87,22 @@ booking_summary AS (
 site_sentiment AS (
     SELECT
         site_id,
-        ROUND(AVG(CAST(rating AS DOUBLE)), 2) AS avg_rating,
-        COUNT(*) AS total_reviews,
+        ROUND(AVG(CAST(rating AS DOUBLE)), 2) AS avg_rating_all_time,
+        COUNT(*) AS total_reviews_all_time,
         ROUND(
             100.0 * SUM(CASE WHEN sentiment_tier = 'POSITIVE' THEN 1 ELSE 0 END) / COUNT(*),
             1
-        ) AS positive_reviews_pct
+        ) AS positive_reviews_pct_all_time
     FROM {{ ref('stg_reviews') }}
+    GROUP BY site_id
+),
+
+site_events AS (
+    SELECT
+        site_id,
+        COUNT(CASE WHEN CAST(event_date AS DATE) >= CURRENT_DATE THEN 1 END) AS upcoming_events_count,
+        MIN(CASE WHEN CAST(event_date AS DATE) >= CURRENT_DATE THEN CAST(event_date AS DATE) END) AS next_event_date
+    FROM {{ ref('stg_events') }}
     GROUP BY site_id
 )
 
@@ -105,19 +114,24 @@ SELECT
     s.nearby_hotels_count,
     s.avg_hotel_stars,
     s.closest_hotel_distance_m,
+    s.expected_visitors_current_month,
+    s.peak_season_flag,
+    s.avg_revenue_egp_current_month,
     CAST(h.event_hour AS VARCHAR) AS event_hour,
     h.total_scans,
     h.successful_scans,
-    (COALESCE(h.successful_scans, 0) * 500) AS hourly_revenue_egp,
-    dc.total_checkins,
-    dc.unique_visitors,
-    dc.top_nationality,
-    bs.total_bookings,
-    bs.total_booking_revenue_egp,
-    bs.avg_group_size,
-    ss.avg_rating,
-    ss.total_reviews,
-    ss.positive_reviews_pct,
+    (COALESCE(h.successful_scans, 0) * 500) AS estimated_hourly_ticket_revenue_egp,
+    dc.total_checkins AS total_checkins_today,
+    dc.unique_visitors AS unique_visitors_today,
+    dc.top_nationality AS top_nationality_today,
+    bs.total_bookings_all_time,
+    bs.total_booking_revenue_egp_all_time,
+    bs.avg_group_size_all_time,
+    ss.avg_rating_all_time,
+    ss.total_reviews_all_time,
+    ss.positive_reviews_pct_all_time,
+    se.upcoming_events_count,
+    CAST(se.next_event_date AS VARCHAR) AS next_event_date,
     w.temperature_celsius,
     w.precipitation_mm,
     w.wind_speed_kmh,
@@ -128,18 +142,20 @@ SELECT
         ELSE 'NORMAL OPERATIONAL WEATHER'
     END AS climate_condition_tier
 
-FROM {{ ref('dim_sites_enriched') }} s
-LEFT JOIN hourly_scans h
-    ON s.site_id = h.site_id
+FROM hourly_scans h
+INNER JOIN {{ ref('dim_sites_enriched') }} s
+    ON h.site_id = s.site_id
 LEFT JOIN {{ source('raw', 'fact_weather_history') }} w
-    ON s.site_id = w.site_id
+    ON h.site_id = w.site_id
     AND DATE_TRUNC('hour', CAST(h.event_hour AS TIMESTAMP)) = DATE_TRUNC('hour', CAST(w.weather_hour AS TIMESTAMP))
 LEFT JOIN daily_checkins_enriched dc
-    ON s.site_id = dc.site_id
+    ON h.site_id = dc.site_id
     AND CAST(h.event_hour AS DATE) = dc.checkin_date
 LEFT JOIN booking_summary bs
-    ON s.site_id = bs.site_id
+    ON h.site_id = bs.site_id
 LEFT JOIN site_sentiment ss
-    ON s.site_id = ss.site_id
+    ON h.site_id = ss.site_id
+LEFT JOIN site_events se
+    ON h.site_id = se.site_id
 
 ORDER BY h.event_hour, s.site_id

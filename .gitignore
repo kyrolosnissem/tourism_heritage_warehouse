@@ -1,6 +1,7 @@
 # OS generated files
 .DS_Store
 Thumbs.db
+desktop.ini
 
 # Python
 __pycache__/
@@ -23,41 +24,61 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
-
-# Virtual environments
-.env
-.venv
-env/
+.pytest_cache/
+.mypy_cache/
+.venv/
 venv/
 ENV/
+env/
 
-# IDE
+# IDEs
 .idea/
 .vscode/
 *.swp
 *.swo
 *~
+.project
+.pydevproject
+.settings/
 
-# Project specific
-.aider*
+# Docker & Infrastructure
 .qwen/
 .tmp.driveupload/
-
-# Logs and temporary files
 *.log
 *.err
 logs/
-tmp/
-temp/
-output.txt
+airflow/logs/
+debezium/logs/
 
-# Data files that should be generated
+# Database & Data
+postgres_data/
+source_postgres_data/
+minio_data/
+spark_ivy_cache/
+delta/
+checkpoints/
+quarantine/
 *.csv
 *.parquet
-delta/
+*.jsonl
 
-# JAR files (handled by Docker)
+# dbt
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/dbt_modules/
+dbt/.user.yml
+
+# Spark
 spark-jars/
+.ivy2/
 
-# System files
+# Environment / Secrets
+.env
+.env.*
+.secrets
+*.pem
+*.key
+
+# System
 *Zone.Identifier

@@ -5,7 +5,7 @@ Complete steps to run the Tourism & Heritage Analytics Warehouse demo from a cle
 ## Prerequisites
 
 - Docker Desktop running
-- Python 3.10+ on the host (`pip install kafka-python dbt-trino`)
+- Python 3.10+ on the host (`pip install kafka-python faker trino dbt-trino psycopg2-binary`)
 - PowerShell (Windows) or adapt commands for bash
 
 ## Architecture (data paths)
@@ -14,7 +14,7 @@ Complete steps to run the Tourism & Heritage Analytics Warehouse demo from a cle
 |--------|-------------|-----------|-------------|
 | Turnstile scanners | `gate-scans` | `live_turnstile_ingestion.py` | `core/fact_gate_scans` |
 | Visitor kiosks | `tourism.visitor_checkins` | `visitor_checkins_ingestion.py` | `core/fact_visitor_checkins` |
-| OLTP Postgres (CDC) | `heritage.public.*` | `cdc_ingestion.py` | `fact_bookings`, `dim_events`, `fact_reviews`, `fact_visitor_logs` |
+| OLTP Postgres (CDC) | `heritage.public.*` | `cdc_ingestion.py` | `fact_bookings`, `dim_events`, `fact_reviews` |
 
 **Spark core budget (4-core worker):** turnstile=1, visitor=1, CDC=2. Kill stale apps before submitting.
 
@@ -45,8 +45,15 @@ docker compose logs minio-init
 | Spark Master UI | `http://localhost:8082` |
 | Debezium Connect | `http://localhost:8083` |
 | Airflow | `http://localhost:8081` (admin/admin) |
-| Superset | `http://localhost:8088` (admin/admin) |
 | Source Postgres | `localhost:5433` (heritage/heritage) |
+
+### One-command demo start
+
+```powershell
+.\scripts\start_pipeline.ps1
+```
+
+This script starts Docker, registers Debezium and Trino tables, launches Spark jobs and producers, runs dbt, and keeps the pipeline alive until Ctrl+C.
 
 Or run the bootstrap script:
 
@@ -148,6 +155,12 @@ python demo\mock_data_generator.py
 python demo\tourism_producer.py
 ```
 
+**Terminal F — CDC inserter (bookings, reviews, events every 5–10s)**
+
+```powershell
+python demo\cdc_inserter.py
+```
+
 **Trigger CDC events** (optional — seed data already in Postgres; new changes propagate):
 
 ```powershell
@@ -219,7 +232,7 @@ Mart verification:
 
 ```sql
 SELECT COUNT(*) FROM delta.core.mart_operational_pulse;
-SELECT site_id, event_hour, total_scans, total_checkins, total_bookings
+SELECT site_id, event_hour, total_scans, total_checkins_today, total_bookings_all_time
 FROM delta.core.mart_operational_pulse
 ORDER BY event_hour DESC
 LIMIT 10;
@@ -227,32 +240,26 @@ LIMIT 10;
 
 ---
 
-## Step 8 — Superset dashboard
+## Step 8 — Power BI dashboard
 
-1. Open http://localhost:8088 (admin/admin).
-2. **Data → Databases → + Database**
-   - SQLAlchemy URI: `trino://admin@trino:8080/delta`
-   - Or use the Trino driver and host `trino`, port `8080`, catalog `delta`, schema `core`.
-3. Add datasets: `mart_operational_pulse`, `dim_sites_enriched`.
-4. Build charts: hourly scans, booking revenue, avg rating by site, climate tier.
+Connect via ODBC DSN `TrinoHeritage` (catalog `delta`, schema `core`) and query `mart_operational_pulse`.
+
+Key columns:
+- Hourly: `total_scans`, `successful_scans`, `estimated_hourly_ticket_revenue_egp`
+- Daily: `total_checkins_today`, `top_nationality_today`
+- Site KPIs: `total_bookings_all_time`, `avg_rating_all_time`, `upcoming_events_count`
 
 ---
 
-## Step 9 — Airflow maintenance DAG
+## Step 9 — Airflow scheduled jobs
 
-DAG id: `heritage_lakehouse_maintenance` (logs Trino maintenance SQL daily).
+| DAG | Schedule | Purpose |
+|-----|----------|---------|
+| `daily_weather_and_dbt` | 00:05 daily | Append weather seed + `dbt run` |
+| `trino_table_check` | Every 30 min | Re-register missing Trino tables |
+| `heritage_lakehouse_maintenance` | 02:00 daily | Delta `OPTIMIZE` + `VACUUM` |
 
-Optional Trino connection in Airflow UI (Admin → Connections):
-
-| Field | Value |
-|-------|-------|
-| Conn Id | `heritage_lakehouse` |
-| Conn Type | Trino |
-| Host | `trino` |
-| Port | `8080` |
-| Schema | `core` |
-
-Enable the DAG at http://localhost:8081.
+Airflow UI: http://localhost:8081 (admin/admin).
 
 ---
 
@@ -271,11 +278,16 @@ Enable the DAG at http://localhost:8081.
 
 ## Quick demo order (checklist)
 
+**Fast path:** `.\scripts\start_pipeline.ps1`
+
+**Manual path:**
+
 1. `docker compose up -d`
 2. `.\scripts\bootstrap.ps1`
-3. `.\scripts\kill_stale_spark.ps1`
-4. Start 3 Spark jobs (or `run_spark_jobs.ps1`)
-5. `python demo\mock_data_generator.py` + `python demo\tourism_producer.py`
-6. Wait 60s → `.\scripts\verify.ps1`
-7. dbt seed + run (docker one-liners above)
-8. Query `mart_operational_pulse` in Trino / Superset
+3. `.\scripts\kill_stale_spark.ps1 -NonInteractive`
+4. `python scripts\register_trino_tables.py`
+5. Start 3 Spark jobs (or `run_spark_jobs.ps1`)
+6. `python demo\mock_data_generator.py` + `python demo\tourism_producer.py` + `python demo\cdc_inserter.py`
+7. Wait 60s → `.\scripts\verify.ps1`
+8. `cd dbt` → `dbt seed --profiles-dir .` → `dbt run --profiles-dir .` → `dbt test --profiles-dir .`
+9. Query `mart_operational_pulse` in Trino / Power BI

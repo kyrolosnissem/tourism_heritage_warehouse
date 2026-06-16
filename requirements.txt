@@ -1,0 +1,5 @@
+kafka-python
+faker
+trino
+dbt-trino
+psycopg2-binary

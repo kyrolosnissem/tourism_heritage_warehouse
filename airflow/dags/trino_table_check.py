@@ -1,34 +1,53 @@
 from datetime import datetime, timedelta
+import os
+import subprocess
+
 from airflow import DAG
 from airflow.operators.python import PythonOperator
-import subprocess
-import requests
 
 default_args = {
     'owner': 'airflow',
     'depends_on_past': False,
     'start_date': datetime(2026, 6, 1),
     'email_on_failure': False,
-    "email_on_retry": False,
+    'email_on_retry': False,
     'retries': 0,
 }
 
+
 def check_and_register():
-    # Check if fact_gate_scans exists
-    result = subprocess.run([
-        'docker', 'exec', 'trino', 'trino',
-        '--catalog', 'delta', '--schema', 'core',
-        '--execute', 'SHOW TABLES LIKE "fact_gate_scans"'
-    ], capture_output=True, text=True)
-    if 'fact_gate_scans' not in result.stdout:
-        # Re-run registration script
-        subprocess.run(['powershell', '-File', '/opt/airflow/scripts/register_trino_tables.ps1'], check=True)
+    env = os.environ.copy()
+    env['TRINO_HOST'] = 'trino'
+    env['TRINO_USER'] = 'airflow'
+
+    from trino.dbapi import connect
+
+    conn = connect(
+        host='trino',
+        port=8080,
+        user='airflow',
+        catalog='delta',
+        schema='core',
+        http_scheme='http',
+    )
+    cur = conn.cursor()
+    cur.execute("SHOW TABLES LIKE 'fact_gate_scans'")
+    rows = cur.fetchall()
+    conn.close()
+
+    if not rows:
+        subprocess.run(
+            ['python', '/opt/airflow/scripts/register_trino_tables.py'],
+            check=True,
+            env=env,
+        )
+
 
 with DAG(
     dag_id='trino_table_check',
     default_args=default_args,
     description='Check and re-register Trino tables if missing',
-    schedule_interval='*/30 * * * *',  # every 30 minutes
+    schedule_interval='*/30 * * * *',
     catchup=False,
     tags=['trino', 'maintenance'],
 ) as dag:

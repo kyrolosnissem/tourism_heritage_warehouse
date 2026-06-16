@@ -1,59 +1,120 @@
-## Tourism & Heritage Analytics Warehouse
+# Tourism & Heritage Analytics Warehouse
 
-### Architecture
-This project runs a streaming lakehouse architecture that combines Kafka event ingestion with Debezium CDC from PostgreSQL, processes data through Spark Structured Streaming, stores curated Delta Lake tables on MinIO, serves analytics through Trino and dbt models, visualizes outputs in Superset dashboards, and uses Airflow for recurring maintenance and orchestration tasks.
+A real-time streaming lakehouse architecture for tracking visitor demographics, site occupancy, and heritage maintenance operations.
 
-### Services & Ports
-| Service | Host Port |
-|---|---|
-| Kafka (from host) | 29092 |
-| Spark UI | 8082 |
-| MinIO console | 9001 |
-| Trino | 8080 |
-| Airflow | 8081 |
-| Superset | 8088 |
-| Debezium | 8083 |
-| Source Postgres | 5433 |
+## 🏗️ Architecture Overview
 
-### Kafka Topics
-- `gate-scans` -> `live_turnstile_ingestion.py` -> `fact_gate_scans`
-- `tourism.visitor_checkins` -> `visitor_checkins_ingestion.py` -> `fact_visitor_checkins`
-- `heritage.public.bookings` -> `cdc_ingestion.py` -> `fact_bookings`
-- `heritage.public.events` -> `cdc_ingestion.py` -> `dim_events`
-- `heritage.public.reviews` -> `cdc_ingestion.py` -> `fact_reviews`
-- `heritage.public.visitor_logs` -> `cdc_ingestion.py` -> `fact_visitor_logs`
+This project implements a **Medallion Architecture** using a modern data stack. It combines real-time event streaming with Change Data Capture (CDC) to build a unified analytics platform.
+
+```mermaid
+graph TD
+    subgraph Sources
+        PS[PostgreSQL OLTP] -->|CDC| DBZ[Debezium]
+        GS[Gate Scanners] -->|Events| KFK[Kafka]
+        VK[Visitor Kiosks] -->|Events| KFK
+    end
+
+    subgraph Ingestion
+        DBZ --> KFK
+        KFK -->|Structured Streaming| SPK[Apache Spark]
+    end
+
+    subgraph Storage
+        SPK -->|Delta Lake| MIN[MinIO S3]
+    end
+
+    subgraph Transformation
+        MIN -->|Serving| TRN[Trino SQL]
+        TRN -->|Models| DBT[dbt]
+    end
+
+    subgraph Orchestration
+        AFW[Airflow] -->|Maintenance| MIN
+        AFW -->|Scheduled Jobs| DBT
+    end
+```
+
+## 🛠️ Technology Stack
+
+*   **Streaming**: Kafka, Debezium
+*   **Processing**: Apache Spark (Structured Streaming)
+*   **Storage**: Delta Lake, MinIO (S3-compatible)
+*   **Serving**: Trino
+*   **Transformation**: dbt (Trino adapter)
+*   **Orchestration**: Apache Airflow
+*   **Database**: PostgreSQL 15
+
+## 🌊 Data Flow
+
+1.  **Gate Scans**: Simulated turnstile events are pushed to the `gate-scans` Kafka topic.
+2.  **Visitor Checkins**: Kiosk data is pushed to `tourism.visitor_checkins`.
+3.  **CDC**: Debezium monitors the PostgreSQL `heritage_source` database, streaming table changes (`bookings`, `events`, `reviews`) to Kafka.
+4.  **Ingestion**: Spark Structured Streaming jobs consume from Kafka, perform schema validation, and write to **Delta Lake** tables on MinIO.
+5.  **Serving Layer**: Trino maps the Delta Lake files to SQL tables.
+6.  **Marts**: dbt runs transformations on Trino to create enriched dimensions and the `mart_operational_pulse` table for BI consumption.
+
+## 📂 Project Structure
+
+```text
+├── airflow/            # Airflow DAGs for maintenance and batch jobs
+├── dbt/                # dbt models, seeds, and tests
+├── debezium/           # Connector configurations
+├── demo/               # Mock data producers (Python)
+├── postgres/           # Database initialization scripts
+├── scripts/            # Bootstrap and utility scripts
+├── spark/              # Spark Structured Streaming jobs
+├── weather/            # Historical weather data generators
+└── docker-compose.yml  # Infrastructure orchestration
+```
+
+## 🚀 Getting Started
 
 ### Prerequisites
-- Docker Desktop
-- Python 3.x with dependencies: `pip install kafka-python faker`
+*   Docker Desktop
+*   Python 3.10+
+*   `pip install kafka-python faker trino dbt-trino psycopg2-binary`
 
-### Quick Start
-1. `docker compose up -d`
-2. Wait 30 seconds
-3. Register Debezium connector: `curl.exe -X POST http://localhost:8083/connectors/ -H "Content-Type: application/json" -d "@debezium/heritage_connector.json"`
-4. Start Spark jobs in 3 terminals:
-   - `docker exec spark /opt/spark/bin/spark-submit --master spark://spark:7077 --total-executor-cores 1 --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.4,io.delta:delta-spark_2.12:3.1.0,org.apache.hadoop:hadoop-aws:3.3.4 /opt/spark-apps/live_turnstile_ingestion.py`
-   - `docker exec spark /opt/spark/bin/spark-submit --master spark://spark:7077 --total-executor-cores 2 --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.4,io.delta:delta-spark_2.12:3.1.0,org.apache.hadoop:hadoop-aws:3.3.4 /opt/spark-apps/cdc_ingestion.py`
-   - `docker exec spark /opt/spark/bin/spark-submit --master spark://spark:7077 --total-executor-cores 1 --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.4,io.delta:delta-spark_2.12:3.1.0,org.apache.hadoop:hadoop-aws:3.3.4 /opt/spark-apps/visitor_checkins_ingestion.py`
-5. Start producers in 2 terminals:
-   - `python demo\mock_data_generator.py`
-   - `python demo\tourism_producer.py`
-6. Run dbt:
-   - `cd dbt`
-   - `dbt seed --profiles-dir .`
-   - `dbt run --profiles-dir .`
+### One-Command Setup
+The project includes an automated pipeline script:
 
-### dbt Models
-- `stg_sites`
-- `stg_hotels`
-- `stg_bookings`
-- `stg_reviews`
-- `stg_events`
-- `stg_visitor_checkins`
-- `dim_sites_enriched`
-- `mart_operational_pulse`
+```powershell
+.\scripts\bootstrap.ps1      # Initialize infrastructure
+.\scripts\start_pipeline.ps1   # Start streaming jobs & producers
+```
 
-### Notes
-- Spark ivy cache is persisted via Docker volume, so JARs are downloaded once.
-- Kill stale Spark apps before restart: `scripts\kill_stale_spark.ps1`
-- Full setup details: `docs\RUNBOOK.md`
+## 📊 Monitoring & Verification
+
+| Service | URL | Credentials |
+| :--- | :--- | :--- |
+| **Spark Master** | `http://localhost:8082` | - |
+| **MinIO Console** | `http://localhost:9001` | `minioadmin` / `minioadmin` |
+| **Trino** | `http://localhost:8080` | - |
+| **Airflow** | `http://localhost:8081` | `admin` / `admin` |
+
+### Sample Query (Trino)
+```sql
+SELECT site_id, event_hour, total_scans 
+FROM delta.core.mart_operational_pulse 
+ORDER BY event_hour DESC 
+LIMIT 10;
+```
+
+## 🧪 dbt Models & Testing
+
+The project includes 8 dbt models and 15 data quality tests. To run them manually:
+```bash
+cd dbt
+dbt seed --profiles-dir .
+dbt run --profiles-dir .
+dbt test --profiles-dir .
+```
+
+## 💡 Challenges & Solutions
+
+*   **Spark Dependency Conflicts**: Downloading large JARs (AWS SDK, Delta) in parallel often caused timeouts. **Solution**: Sequential job submission in the bootstrap script to ensure the local Ivy cache is populated correctly.
+*   **Trino Delta Mapping**: Dynamic schema changes in streaming sources. **Solution**: Used Trino's `delta` catalog with explicit registration scripts for robust table discovery.
+
+## 🔮 Future Improvements
+*   Implement a proper Schema Registry (Confluent or Apicurio).
+*   Add Superset dashboards for visual analytics.
+*   Containerize the dbt and producer scripts for a pure Docker environment.

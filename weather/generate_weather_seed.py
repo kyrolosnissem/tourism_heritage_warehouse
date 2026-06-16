@@ -2,7 +2,20 @@ import csv
 import random
 import argparse
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
+
+FIELDNAMES = [
+    'weather_id', 'site_id', 'weather_hour', 'temperature_celsius',
+    'precipitation_mm', 'wind_speed_kmh', 'humidity_percent',
+]
+
+
+def load_existing_rows(output_file: str) -> list[dict]:
+    if not os.path.exists(output_file):
+        return []
+    with open(output_file, 'r', newline='') as f:
+        return list(csv.DictReader(f))
+
 
 def main():
     parser = argparse.ArgumentParser(description="Generate weather seed data for a specific date.")
@@ -22,14 +35,13 @@ def main():
     output_file = os.path.normpath(os.path.join(script_dir, '..', 'dbt', 'seeds', 'fact_weather_history.csv'))
     site_csv = os.path.normpath(os.path.join(script_dir, '..', 'dbt', 'seeds', 'site.csv'))
 
-    # Idempotency check
-    if args.check_existing and os.path.exists(output_file):
-        with open(output_file, 'r') as f:
-            if target_date.strftime("%Y-%m-%d") in f.read():
+    existing_rows = load_existing_rows(output_file)
+    if args.check_existing:
+        for row in existing_rows:
+            if row.get('weather_hour', '').startswith(target_date.strftime("%Y-%m-%d")):
                 print(f"Weather data for {args.date} already exists in {output_file}. Skipping.")
                 return
 
-    # Climate profiles
     climate_profiles = {
         "Cairo & Giza": {"avg_temp": 32, "rain_chance": 0.02, "wind": 15},
         "Luxor": {"avg_temp": 41, "rain_chance": 0.00, "wind": 10},
@@ -43,7 +55,6 @@ def main():
         "Fayoum Oasis": {"avg_temp": 33, "rain_chance": 0.01, "wind": 14}
     }
 
-    # Load sites
     sites = []
     if not os.path.exists(site_csv):
         print(f"Error: site.csv not found at {site_csv}")
@@ -54,25 +65,27 @@ def main():
         for row in reader:
             sites.append({'site_id': row['site_id'], 'region': row['region']})
 
+    new_ids = set()
     weather_data = []
     for site in sites:
         region = site['region']
         climate = climate_profiles.get(region, {"avg_temp": 30, "rain_chance": 0.05, "wind": 15})
-        
+
         for hour in range(24):
             current_time = target_date.replace(hour=hour, minute=0, second=0, microsecond=0)
             weather_id = f"{site['site_id']}_{current_time.strftime('%Y%m%d%H')}"
-            
+            new_ids.add(weather_id)
+
             temp_variation = random.uniform(-5, 5)
             temperature_celsius = climate['avg_temp'] + temp_variation
-            
+
             precipitation_mm = 0.0
             if random.random() < climate['rain_chance']:
                 precipitation_mm = random.uniform(0.1, 10.0)
-            
+
             wind_speed_kmh = max(0, climate['wind'] + random.uniform(-5, 5))
             humidity_percent = random.uniform(20, 90)
-            
+
             weather_data.append({
                 'weather_id': weather_id,
                 'site_id': site['site_id'],
@@ -83,15 +96,19 @@ def main():
                 'humidity_percent': round(humidity_percent, 0)
             })
 
-    # Write/Overwrite CSV (single day only)
-    with open(output_file, 'w', newline='') as f:
-        fieldnames = ['weather_id', 'site_id', 'weather_hour', 'temperature_celsius', 
-                      'precipitation_mm', 'wind_speed_kmh', 'humidity_percent']
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(weather_data)
+    retained_rows = [row for row in existing_rows if row.get('weather_id') not in new_ids]
+    combined_rows = retained_rows + weather_data
 
-    print(f"Generated {len(weather_data)} weather records for {args.date} across {len(sites)} sites.")
+    with open(output_file, 'w', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=FIELDNAMES)
+        writer.writeheader()
+        writer.writerows(combined_rows)
+
+    print(
+        f"Generated {len(weather_data)} weather records for {args.date} "
+        f"across {len(sites)} sites ({len(combined_rows)} total rows in seed)."
+    )
+
 
 if __name__ == "__main__":
     main()

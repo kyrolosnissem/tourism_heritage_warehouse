@@ -1,0 +1,37 @@
+version: 2
+
+models:
+  - name: stg_bookings
+    columns:
+      - name: booking_id
+        tests: [unique, not_null]
+      - name: site_id
+        tests: [not_null]
+
+  - name: stg_reviews
+    columns:
+      - name: review_id
+        tests: [unique, not_null]
+      - name: site_id
+        tests: [not_null]
+
+  - name: stg_events
+    columns:
+      - name: event_id
+        tests: [unique, not_null]
+      - name: site_id
+        tests: [not_null]
+
+  - name: stg_visitor_checkins
+    columns:
+      - name: checkin_id
+        tests: [not_null]
+      - name: site_id
+        tests: [not_null]
+
+  - name: mart_operational_pulse
+    columns:
+      - name: site_id
+        tests: [not_null]
+      - name: event_hour
+        tests: [not_null]

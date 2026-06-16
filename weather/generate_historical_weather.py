@@ -3,18 +3,17 @@ import random
 import os
 import time
 from datetime import datetime, timedelta
-import pandas as pd
-from deltalake import write_deltalake
-from deltalake import DeltaTable
 
-# Configure MinIO connection for deltalake (local stack)
+import pandas as pd
+import pyarrow as pa
+from deltalake import DeltaTable, write_deltalake
+
 os.environ['AWS_ACCESS_KEY_ID'] = 'minioadmin'
 os.environ['AWS_SECRET_ACCESS_KEY'] = 'minioadmin'
 os.environ['AWS_ENDPOINT_URL'] = 'http://localhost:9000'
 os.environ['AWS_S3_ALLOW_HTTP'] = 'true'
 os.environ['AWS_S3_FORCE_PATH_STYLE'] = 'true'
 
-# Climate profiles (same as generate_weather_seed.py)
 climate_profiles = {
     "Cairo & Giza": {"avg_temp": 32, "rain_chance": 0.02, "wind": 15},
     "Luxor": {"avg_temp": 41, "rain_chance": 0.00, "wind": 10},
@@ -37,29 +36,31 @@ with open(site_csv, 'r') as f:
 
 start_date = datetime(2016, 1, 1)
 end_date = datetime(2026, 6, 9)
-delta_path = "s3a://core/fact_weather_history"
+delta_path = "s3://core/fact_weather_history"
 storage_options = {
     'AWS_ACCESS_KEY_ID': 'minioadmin',
     'AWS_SECRET_ACCESS_KEY': 'minioadmin',
     'AWS_ENDPOINT_URL': 'http://localhost:9000',
     'AWS_S3_ALLOW_HTTP': 'true',
-    'AWS_S3_FORCE_PATH_STYLE': 'true'
+    'AWS_S3_FORCE_PATH_STYLE': 'true',
 }
+
 try:
     DeltaTable(delta_path, storage_options=storage_options)
+    table_exists = True
 except Exception:
-    pass # Table doesn't exist, will be created on first write
+    table_exists = False
 
 batch_size_days = 30
 current_date = start_date
 batch_data = []
 total_rows = 0
+days_in_batch = 0
 
 print(f"Starting generation from {start_date.date()} to {end_date.date()}")
 start_time = time.time()
 
 while current_date <= end_date:
-    day_start = current_date
     for site in sites:
         region = site['region']
         climate = climate_profiles.get(region, {"avg_temp": 30, "rain_chance": 0.05, "wind": 15})
@@ -82,19 +83,22 @@ while current_date <= end_date:
                 'humidity_percent': round(humidity, 0)
             })
 
-    current_date += timedelta(days=1)
     total_rows += len(sites) * 24
+    days_in_batch += 1
+    current_date += timedelta(days=1)
 
-    if (current_date - day_start).days >= batch_size_days or current_date > end_date:
+    if days_in_batch >= batch_size_days or current_date > end_date:
         df = pd.DataFrame(batch_data)
-        mode = 'append' if (current_date - start_date).days > batch_size_days else 'overwrite'
-        import pyarrow as pa
         table = pa.Table.from_pandas(df)
+        mode = 'append' if table_exists else 'overwrite'
         write_deltalake(delta_path, table, mode=mode, storage_options=storage_options)
-        print(f"Written {len(batch_data)} rows for days up to {current_date - timedelta(days=1)}")
+        table_exists = True
+        print(f"Written {len(batch_data)} rows up to {(current_date - timedelta(days=1)).date()}")
         batch_data = []
+        days_in_batch = 0
         elapsed = time.time() - start_time
         rate = total_rows / elapsed if elapsed > 0 else 0
         print(f"Total rows so far: {total_rows}, avg rows/sec: {rate:.0f}")
 
 print(f"Generation complete. Total rows: {total_rows}")
+print("Register the table in Trino: python scripts/register_trino_tables.py")

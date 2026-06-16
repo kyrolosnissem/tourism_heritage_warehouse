@@ -21,6 +21,17 @@ Test-Step "Debezium connector" {
     } else {
         Write-Host "  $status"
         Write-Host "  WARN: connector not RUNNING" -ForegroundColor Yellow
+        $script:ok = $false
+    }
+}
+
+Test-Step "Kafka broker" {
+    docker exec kafka kafka-broker-api-versions --bootstrap-server kafka:9092 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "  OK: Kafka broker reachable" -ForegroundColor Green
+    } else {
+        Write-Host "  FAIL: Kafka broker not reachable" -ForegroundColor Red
+        $script:ok = $false
     }
 }
 
@@ -54,22 +65,54 @@ Test-Step "MinIO Delta tables" {
     }
 }
 
-Test-Step "Spark cluster" {
-    $j = curl.exe -s http://localhost:8082/json/ | ConvertFrom-Json
-    Write-Host "  cores: used=$($j.coresused) free=$($j.coresfree)"
-    foreach ($app in $j.activeapps) {
-        Write-Host "  ACTIVE: $($app.id) $($app.name) cores=$($app.cores)"
+Test-Step "Quarantine tables" {
+    $paths = @(
+        "local/quarantine/bad_scans/_delta_log",
+        "local/quarantine/bad_checkins/_delta_log"
+    )
+    foreach ($p in $paths) {
+        $out = docker exec minio mc ls $p 2>&1
+        if ($LASTEXITCODE -eq 0 -and $out) {
+            Write-Host "  OK: $p" -ForegroundColor Green
+        } else {
+            Write-Host "  EMPTY/MISSING: $p" -ForegroundColor Yellow
+        }
     }
 }
 
-Test-Step "Trino tables (optional)" {
+Test-Step "Spark cluster" {
+    $j = curl.exe -s http://localhost:8082/json/ | ConvertFrom-Json
+    Write-Host "  cores: used=$($j.coresused) free=$($j.coresfree)"
+    $expectedApps = @("TurnstileIngestion", "CDCIngestion", "VisitorCheckinsIngestion")
+    foreach ($expected in $expectedApps) {
+        $match = $j.activeapps | Where-Object { $_.name -match $expected }
+        if ($match) {
+            Write-Host "  ACTIVE: $($match.name)" -ForegroundColor Green
+        } else {
+            Write-Host "  MISSING: $expected" -ForegroundColor Yellow
+        }
+    }
+}
+
+Test-Step "Mart freshness" {
+    $query = "SELECT COUNT(*) FROM delta.core.mart_operational_pulse WHERE CAST(event_hour AS DATE) = CURRENT_DATE"
+    $result = docker exec trino trino --catalog delta --schema core --execute $query --output-format CSV 2>&1
+    if ($LASTEXITCODE -eq 0) {
+        $count = ($result.Trim() -replace '"', '')
+        Write-Host "  Today's mart rows: $count" -ForegroundColor Green
+    } else {
+        Write-Host "  Mart query failed - run dbt run" -ForegroundColor Yellow
+        Write-Host "  $result"
+    }
+}
+
+Test-Step "Trino tables" {
     $query = "SHOW TABLES FROM delta.core"
     $result = docker exec trino trino --execute $query 2>&1
     if ($LASTEXITCODE -eq 0) {
         Write-Host $result
     } else {
         Write-Host "  Trino CLI failed - query manually at http://localhost:8080" -ForegroundColor Yellow
-        Write-Host "  SELECT COUNT(*) FROM delta.core.mart_operational_pulse;"
     }
 }
 
@@ -81,4 +124,6 @@ if ($ok) {
 }
 
 Write-Host "`ndbt (after data flows):" -ForegroundColor White
-Write-Host "  docker run --rm --network tourism_heritage_warehouse2_heritage-network -v `"${PWD}/dbt:/usr/app`" -w /usr/app ghcr.io/dbt-labs/dbt-trino:1.8.2 dbt run --profiles-dir ."
+Write-Host "  cd dbt"
+Write-Host "  dbt run --profiles-dir ."
+Write-Host "  dbt test --profiles-dir ."
